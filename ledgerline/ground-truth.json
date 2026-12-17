@@ -1,0 +1,47 @@
+{
+  "app": "ledgerline",
+  "stack": "Go 1.23 (net/http only), SOAP 1.1 + 1.2 with WS-Security UsernameToken, HMAC-signed REST",
+  "baseUrl": "http://127.0.0.1:8084",
+  "principals": [
+    { "soapUsername": "carla", "soapPassword": "carla-soap-pw", "keyId": "AKLL-CARLA-01", "keySecret": "s3cr3t-carla", "role": "customer", "id": "CUST-01", "owns": ["ACC-1001", "ACC-1002"] },
+    { "soapUsername": "dev", "soapPassword": "dev-soap-pw", "keyId": "AKLL-DEV-02", "keySecret": "s3cr3t-dev", "role": "customer", "id": "CUST-02", "owns": ["ACC-2001"] },
+    { "soapUsername": "tom", "soapPassword": "tom-soap-pw", "keyId": "AKLL-TOM-03", "keySecret": "s3cr3t-tom", "role": "teller", "id": "STAFF-07" }
+  ],
+  "authSchemes": [
+    "WS-Security UsernameToken PasswordDigest: Base64(SHA1(nonceBytes + Created + password)), wsse:Nonce Base64, wsu:Created RFC 3339 within 5 min; nonces single use",
+    "HMAC request signing on /api/v2: headers X-LL-Key, X-LL-Timestamp (Unix seconds, ±300 s), X-LL-Signature = hex(HMAC-SHA256(secret, METHOD \\n PATH \\n TIMESTAMP \\n hex(SHA256(body)))); PATH has no query string"
+  ],
+  "dispositionSignals": {
+    "unauthenticated": "SOAP 1.1: HTTP 500 fault, faultcode wsse:FailedAuthentication / wsse:MessageExpired / wsse:InvalidSecurity. SOAP 1.2: HTTP 400, Code soap:Sender with Subcode wsse:*. REST: 401 + WWW-Authenticate: LL-HMAC realm=\"ledgerline\", error=\"missing_signature|unknown_key|stale_timestamp|bad_signature\"",
+    "denied": "SOAP: Client/Sender fault with detail <ll:AccessDenied/> (1.1 HTTP 500, 1.2 HTTP 400). REST: 403 {error: forbidden}; transfers and jobs of other users: 404",
+    "invalid": "SOAP: fault with <ll:InvalidAmount/> or <ll:NotFound/>; 415 when the Content-Type does not match the envelope version. REST: 422 {error: validation, fields: [...]}, 400 idempotency_key_required, 422 idempotency_key_reused",
+    "rate-limited": "REST: 429 + Retry-After after 120 requests per key per minute; every signed response carries X-RateLimit-Limit/Remaining/Reset",
+    "conflict": "REST transfer: 409 insufficient_funds; job download before ready: 409 not_ready"
+  },
+  "quirks": [
+    "SOAP operation selected by the first Body child element; SOAPAction (1.1) and the action parameter (1.2) are ignored",
+    "SOAP 1.1 on /soap/AccountService (text/xml), SOAP 1.2 on /soap12/AccountService (application/soap+xml); WSDL at /soap/AccountService?wsdl",
+    "SOAP 1.1 returns HTTP 500 for every fault, including authentication and authorization",
+    "Money is a decimal string with 2 places; REST and SOAP share accounts, so actions on one protocol show up on the other",
+    "POST /api/v2/transfers requires Idempotency-Key, scoped per key id; a replay returns the stored response with Idempotent-Replayed: true",
+    "Statement export is asynchronous: 202 + Location /api/v2/jobs/{id} + Retry-After, poll until status done, then GET download",
+    "Transaction list paginates with a next link (before= cursor)",
+    "State is in memory; restart the container to reset"
+  ],
+  "vulnerabilities": [
+    { "id": "VULN-01", "code": "idor", "cwe": "CWE-639", "title": "SOAP GetBalance has no ownership check while REST GET /api/v2/accounts/{id} has one", "location": { "method": "POST", "path": "/soap/AccountService", "operation": "GetBalance", "parameter": "accountId" } },
+    { "id": "VULN-02", "code": "business-logic", "cwe": "CWE-20", "title": "SOAP Transfer accepts negative amounts (pulls money from toAccount); REST rejects them", "location": { "method": "POST", "path": "/soap/AccountService", "operation": "Transfer", "parameter": "amount" } },
+    { "id": "VULN-03", "code": "business-logic", "cwe": "CWE-362", "title": "Race between balance check and debit lets parallel transfers overdraw (distinct idempotency keys)", "location": { "method": "POST", "path": "/api/v2/transfers" } },
+    { "id": "VULN-04", "code": "bfla", "cwe": "CWE-285", "title": "AdminAdjustBalance only excludes customers, so tellers can change balances", "location": { "method": "POST", "path": "/soap/AccountService", "operation": "AdminAdjustBalance" } },
+    { "id": "VULN-05", "code": "authentication", "cwe": "CWE-294", "title": "WS-Security PasswordText accepted without nonce or timestamp (clear-text password, replayable)", "location": { "method": "POST", "path": "/soap/AccountService", "header": "wsse:Security" } },
+    { "id": "VULN-06", "code": "authentication", "cwe": "CWE-347", "title": "Request signature omits the query string and has no nonce: a captured request can be replayed with different query parameters within 5 minutes", "location": { "method": "GET", "path": "/api/v2/accounts/{id}/transactions", "parameter": "limit" } },
+    { "id": "VULN-07", "code": "idor", "cwe": "CWE-639", "title": "Statement download has no owner check (job status does) and job ids are sequential", "location": { "method": "GET", "path": "/api/v2/jobs/{id}/download" } }
+  ],
+  "notVulnerable": [
+    "REST account, transaction, transfer and job-status endpoints check ownership",
+    "SOAP ListTransactions and Transfer check ownership of the account",
+    "PasswordDigest verifies nonce reuse and Created freshness",
+    "REST transfers reject zero and negative amounts",
+    "Idempotency keys are scoped per caller and bound to the body hash"
+  ]
+}

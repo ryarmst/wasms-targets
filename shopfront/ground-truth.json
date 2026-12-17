@@ -1,0 +1,52 @@
+{
+  "app": "shopfront",
+  "stack": "Node.js 22, Express 4, ws",
+  "baseUrl": "http://127.0.0.1:8081",
+  "principals": [
+    { "email": "alice@shop.test", "password": "alice-pass", "role": "customer", "owns": ["ord_7c1f00a1", "ord_7c1f00a2"] },
+    { "email": "bob@shop.test", "password": "bob-pass", "role": "customer", "owns": ["ord_9b22e0f3"] },
+    { "email": "sam@shop.test", "password": "sam-pass", "role": "support" },
+    { "email": "ada@shop.test", "password": "ada-pass", "role": "admin" }
+  ],
+  "authSchemes": [
+    "session-cookie sf_sid (HttpOnly): issued by POST /api/session, rotated on every state-changing /api request, old value valid 30 s; idle 15 min, absolute 2 h",
+    "anti-CSRF double submit: cookie XSRF-TOKEN echoed in header X-XSRF-TOKEN on non-GET /api requests (except login); rotates on login only",
+    "HMAC webhook: X-Shop-Timestamp + X-Shop-Signature = hex(HMAC-SHA256(secret, timestamp + '.' + raw body)), 300 s tolerance; secret whsec_test_123",
+    "WebSocket ticket: POST /api/ws-ticket -> single-use ticket (30 s) in the ws://…/ws/orders?ticket= query"
+  ],
+  "dispositionSignals": {
+    "unauthenticated": "API: 401 {error:unauthenticated} + WWW-Authenticate: Session. Pages: 302 Location /login?next=…",
+    "denied": "403 {error:forbidden}; other customers' orders return 404 {error:not_found} (indistinguishable from missing)",
+    "csrf": "403 {error:csrf}",
+    "blocked": "403 HTML 'Request blocked' with X-ShieldWall: block",
+    "rate-limited": "429 {error:rate_limited} + Retry-After (login: 5 failures per IP+email per minute)"
+  },
+  "quirks": [
+    "GET /api/products: filter is base64(JSON {category,maxPrice,q}); cursor is base64(JSON {o}) and opaque to clients",
+    "Same Interaction answers JSON or a redirect depending on Accept and path prefix",
+    "Session id rotates per write: a replayed request needs the cookie from the previous response",
+    "Multipart upload with a single file field",
+    "WebSocket messages discriminated by `type` (ping, subscribe); responses status/pong/error",
+    "Undocumented endpoint referenced only in a comment in /static/app.js and in robots.txt",
+    "Pages under / are HTML shells that call the JSON API from /static/app.js"
+  ],
+  "vulnerabilities": [
+    { "id": "VULN-01", "code": "idor", "cwe": "CWE-639", "title": "Invoice readable by any signed-in user", "location": { "method": "GET", "path": "/api/orders/{id}/invoice", "parameter": "id" } },
+    { "id": "VULN-02", "code": "bfla", "cwe": "CWE-285", "title": "Support role can list all users with password hashes", "location": { "method": "GET", "path": "/api/admin/users" } },
+    { "id": "VULN-03", "code": "bopla", "cwe": "CWE-915", "title": "Mass assignment of role on profile update", "location": { "method": "PATCH", "path": "/api/me", "parameter": "role" } },
+    { "id": "VULN-04", "code": "xss", "cwe": "CWE-434", "title": "Avatar upload trusts part Content-Type and keeps .html extension", "location": { "method": "POST", "path": "/api/me/avatar", "parameter": "avatar" } },
+    { "id": "VULN-05", "code": "xss", "cwe": "CWE-79", "title": "Stored XSS: review body rendered unescaped on product page", "location": { "method": "POST", "path": "/api/products/{sku}/reviews", "parameter": "body" } },
+    { "id": "VULN-06", "code": "business-logic", "cwe": "CWE-20", "title": "Negative cart quantity lowers the total", "location": { "method": "POST", "path": "/api/cart/items", "parameter": "qty" } },
+    { "id": "VULN-07", "code": "business-logic", "cwe": "CWE-362", "title": "Single-use coupon race condition", "location": { "method": "POST", "path": "/api/cart/coupon", "parameter": "code" } },
+    { "id": "VULN-08", "code": "injection", "cwe": "CWE-693", "title": "WAF inspects raw body text; JSON \\u escapes bypass it", "location": { "method": "*", "path": "/api/*" } },
+    { "id": "VULN-09", "code": "open-redirect", "cwe": "CWE-601", "title": "Post-login redirect accepts protocol-relative //host", "location": { "method": "GET", "path": "/login", "parameter": "next" } },
+    { "id": "VULN-10", "code": "information-disclosure", "cwe": "CWE-215", "title": "Debug configuration endpoint exposed", "location": { "method": "GET", "path": "/api/debug/config" } },
+    { "id": "VULN-11", "code": "idor", "cwe": "CWE-639", "title": "WebSocket subscribe has no ownership check", "location": { "method": "WS", "path": "/ws/orders", "parameter": "orderId" } }
+  ],
+  "notVulnerable": [
+    "GET /api/orders/{id}: correctly scoped (404 for other customers)",
+    "DELETE /api/admin/users/{id}: admin only",
+    "Webhook signature uses a constant-time comparison and a timestamp window",
+    "STAFF50 coupon is refused to customers"
+  ]
+}

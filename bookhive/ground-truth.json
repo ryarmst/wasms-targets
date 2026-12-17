@@ -1,0 +1,52 @@
+{
+  "app": "bookhive",
+  "stack": "Python 3.12, Starlette, Strawberry GraphQL, SQLite (in memory), uvicorn",
+  "baseUrl": "http://127.0.0.1:8082",
+  "principals": [
+    { "email": "mira@bookhive.test", "password": "mira-pass", "role": "member", "owns": ["Loan:101"] },
+    { "email": "leo@bookhive.test", "password": "leo-pass", "role": "member", "owns": ["Loan:102", "Loan:103"] },
+    { "email": "lena@bookhive.test", "password": "lena-pass", "role": "librarian" },
+    { "apiKey": "bh_svc_catalog_7f3a", "role": "service", "scopes": ["catalog:write"] },
+    { "apiKey": "bh_svc_readonly_1c9e", "role": "service", "scopes": [] }
+  ],
+  "authSchemes": [
+    "bearer-token: HS256 JWT from mutation login (15 min, iss bookhive); refresh(refreshToken) rotates an opaque refresh token (single use)",
+    "api-key: X-Api-Key header for service accounts",
+    "WebSocket graphql-transport-ws: credentials in the connection_init payload ({Authorization: 'Bearer …'} or {X-Api-Key})"
+  ],
+  "dispositionSignals": {
+    "unauthenticated": "Missing credentials: HTTP 200 with errors[].extensions.code UNAUTHENTICATED and data null for the field. Invalid or expired token or unknown API key: HTTP 401 with WWW-Authenticate: Bearer error=\"invalid_token\" for the whole request",
+    "denied": "HTTP 200, errors[].extensions.code FORBIDDEN; other fields in the same operation still return (partial)",
+    "rate-limited": "HTTP 429 RATE_LIMITED + Retry-After (10 HTTP requests containing a login mutation per IP per minute)",
+    "invalid": "HTTP 200, codes BAD_USER_INPUT, GRAPHQL_PARSE_FAILED, QUERY_TOO_DEEP, INTROSPECTION_DISABLED, PERSISTED_QUERY_NOT_FOUND; HTTP 415 for a non-JSON POST"
+  },
+  "quirks": [
+    "Single endpoint /graphql: POST JSON object or array (batch, max 25), GET with query/variables/extensions query parameters; mutations over GET are refused",
+    "Automatic persisted queries: extensions.persistedQuery.sha256Hash; CatalogSearch is pre-registered; sending query + hash registers it",
+    "Relay-style global ids (base64 'Book:1') and cursor pagination (base64 'cursor:n')",
+    "Inline arguments with defaults: Author.books(first: 10, genre:), Query.books(first:, after:, filter: BookFilter)",
+    "Union SearchResult = Book | Author; clients use inline fragments",
+    "Field-level authorization: Book.librarianNotes and User.email return null plus a FORBIDDEN error while sibling fields resolve",
+    "Two auth schemes on the same endpoint; an API key and a bearer token can be sent together",
+    "Subscriptions on the same path over WebSocket (subprotocol graphql-transport-ws)",
+    "Same response status (200) for success, denial and validation errors; HTTP 401 only for a bad credential"
+  ],
+  "vulnerabilities": [
+    { "id": "VULN-01", "code": "injection", "cwe": "CWE-89", "title": "SQL injection in search(term:), with SQLite errors returned", "location": { "operation": "query search", "argument": "term" } },
+    { "id": "VULN-02", "code": "bopla", "cwe": "CWE-639", "title": "Book.loans has no permission check; exposes borrower names and due dates to anyone", "location": { "operation": "Book.loans", "field": "loans" } },
+    { "id": "VULN-03", "code": "idor", "cwe": "CWE-639", "title": "loan(id:) returns any user's loan", "location": { "operation": "query loan", "argument": "id" } },
+    { "id": "VULN-04", "code": "cors", "cwe": "CWE-942", "title": "Arbitrary Origin reflected with Allow-Credentials", "location": { "method": "OPTIONS/POST", "path": "/graphql" } },
+    { "id": "VULN-05", "code": "bfla", "cwe": "CWE-285", "title": "loanEvents subscription available to members (should be librarian-only)", "location": { "operation": "subscription loanEvents" } },
+    { "id": "VULN-06", "code": "ssrf", "cwe": "CWE-918", "title": "importCatalog(url:) fetches any host, including the internal /internal/metrics endpoint", "location": { "operation": "mutation importCatalog", "argument": "url" } },
+    { "id": "VULN-07", "code": "business-logic", "cwe": "CWE-400", "title": "Depth limit ignores fragment spreads", "location": { "path": "/graphql" } },
+    { "id": "VULN-08", "code": "graphql-introspection", "cwe": "CWE-200", "title": "Introspection re-enabled by X-Debug: 1 header", "location": { "path": "/graphql", "header": "X-Debug" } },
+    { "id": "VULN-09", "code": "rate-limiting", "cwe": "CWE-307", "title": "Login throttle counts HTTP requests, so batched login mutations bypass it", "location": { "operation": "mutation login" } }
+  ],
+  "notVulnerable": [
+    "User.email and Book.librarianNotes are enforced per field",
+    "updateProfile(input: {role}) is refused for members",
+    "Query.loans without userId is librarian-only; with another user's id it is FORBIDDEN",
+    "returnBook checks ownership",
+    "Refresh tokens are single use"
+  ]
+}

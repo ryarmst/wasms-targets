@@ -1,0 +1,6 @@
+strawberry-graphql==0.257.0
+starlette==0.45.3
+uvicorn==0.34.0
+pyjwt==2.10.1
+graphql-core==3.2.6
+websockets==14.1

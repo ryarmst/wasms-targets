@@ -1,0 +1,25 @@
+# Deliberately vulnerable WASMS test targets. Ports bind to 127.0.0.1 only: do not expose them.
+name: wasms-targets
+services:
+  shopfront:
+    build: ./shopfront
+    image: wasms-target-shopfront
+    ports: ["127.0.0.1:8081:8080"]
+  bookhive:
+    build: ./bookhive
+    image: wasms-target-bookhive
+    ports: ["127.0.0.1:8082:8080"]
+  clinicdesk:
+    build: ./clinicdesk
+    image: wasms-target-clinicdesk
+    ports: ["127.0.0.1:8083:8080"]
+  ledgerline:
+    build: ./ledgerline
+    image: wasms-target-ledgerline
+    ports: ["127.0.0.1:8084:8080"]
+  tenantly:
+    build: ./tenantly
+    image: wasms-target-tenantly
+    environment:
+      ISSUER: http://127.0.0.1:8085
+    ports: ["127.0.0.1:8085:8080"]

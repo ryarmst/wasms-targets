@@ -1,0 +1,54 @@
+{
+  "app": "clinicdesk",
+  "stack": "PHP 8.3 (no framework, built-in server), SQLite via PDO, native PHP sessions",
+  "baseUrl": "http://127.0.0.1:8083",
+  "principals": [
+    { "email": "pat.ng@clinic.test", "password": "pat-pass", "role": "patient", "owns": ["patient:1", "appointment:1"] },
+    { "email": "ravi@clinic.test", "password": "ravi-pass", "role": "patient", "owns": ["patient:2", "appointment:2"] },
+    { "email": "rita@clinic.test", "password": "rita-pass", "role": "receptionist" },
+    { "email": "dr.okafor@clinic.test", "password": "okafor-pass", "role": "doctor", "assignedPatients": [1, 3] },
+    { "email": "dr.lind@clinic.test", "password": "lind-pass", "role": "doctor", "assignedPatients": [2] },
+    { "email": "admin@clinic.test", "password": "admin-pass", "role": "admin" }
+  ],
+  "authSchemes": [
+    "session-cookie PHPSESSID (no HttpOnly), 20 min idle; established by a form POST to /login.php that needs the _token from GET /login.php",
+    "form token: hidden _token field, one value per session, required on POSTs",
+    "api-key: X-Clinic-Token header for /api.php, the per-user token shown on index.php?page=profile"
+  ],
+  "dispositionSignals": {
+    "unauthenticated": "302 Location /login.php?next=<original URI>; /api.php: HTTP 401 with JSON-RPC error code -32001",
+    "denied": "403 HTML page 'Access denied'; /api.php: HTTP 200 with error code -32003",
+    "invalid": "Bad login: HTTP 200 page containing 'Invalid email or password'. Wrong form token: 403 'Form expired'. Wizard validation: 422",
+    "rate-limited": "Account lockout after 5 failures: HTTP 200 page containing 'Account locked' (no 429)",
+    "not-found": "404 HTML page; /api.php: error -32004 in HTTP 200"
+  },
+  "quirks": [
+    "Front controller: one script, index.php, with the operation chosen by the page and action query parameters (discriminator in the query string)",
+    "Three-step booking wizard (page=book&step=1..3) whose state lives in the server session",
+    "Failed login and lockout return 200; success is a 302",
+    "Same Interaction (page=appointments&action=cancel) accepts POST with a form token and GET without one",
+    "Receptionists get the records page with clinical fields replaced by 'restricted' (field-level authorization in HTML)",
+    "JSON-RPC 2.0 over a single POST endpoint; the method name in the body is the discriminator; most errors are HTTP 200",
+    "XML request body on /export.php, CSV response",
+    "Database lives in the container's /tmp; recreate the container to reset it"
+  ],
+  "vulnerabilities": [
+    { "id": "VULN-01", "code": "session-management", "cwe": "CWE-384", "title": "Session fixation: session id not regenerated at login", "location": { "method": "POST", "path": "/login.php" } },
+    { "id": "VULN-02", "code": "open-redirect", "cwe": "CWE-601", "title": "Login redirects to any `next` URL", "location": { "method": "POST", "path": "/login.php", "parameter": "next" } },
+    { "id": "VULN-03", "code": "injection", "cwe": "CWE-89", "title": "SQL injection in ORDER BY via sort; database errors shown", "location": { "method": "GET", "path": "/index.php?page=search", "parameter": "sort" } },
+    { "id": "VULN-04", "code": "csrf-protection", "cwe": "CWE-352", "title": "Appointment cancel also works over GET without a form token", "location": { "method": "GET", "path": "/index.php?page=appointments&action=cancel", "parameter": "id" } },
+    { "id": "VULN-05", "code": "business-logic", "cwe": "CWE-841", "title": "Booking wizard: step 3 trusts the hidden slot field, so step 2 validation can be skipped (double booking, arbitrary times)", "location": { "method": "POST", "path": "/index.php?page=book&step=3", "parameter": "slot" } },
+    { "id": "VULN-06", "code": "idor", "cwe": "CWE-639", "title": "Printable medical record has no access check", "location": { "method": "GET", "path": "/index.php?page=records&action=print", "parameter": "patient" } },
+    { "id": "VULN-07", "code": "injection", "cwe": "CWE-22", "title": "Path traversal in download.php (single-pass ../ removal)", "location": { "method": "GET", "path": "/download.php", "parameter": "file" } },
+    { "id": "VULN-08", "code": "xxe", "cwe": "CWE-611", "title": "XML export expands external entities", "location": { "method": "POST", "path": "/export.php", "parameter": "body" } },
+    { "id": "VULN-09", "code": "xss", "cwe": "CWE-79", "title": "Reflected XSS in the messages flash parameter", "location": { "method": "GET", "path": "/index.php?page=messages", "parameter": "sent" } },
+    { "id": "VULN-10", "code": "idor", "cwe": "CWE-639", "title": "JSON-RPC appointments.get has no ownership check (the web page does)", "location": { "method": "POST", "path": "/api.php", "parameter": "params.id", "rpcMethod": "appointments.get" } },
+    { "id": "VULN-11", "code": "cookie-attributes", "cwe": "CWE-1004", "title": "PHPSESSID is not HttpOnly", "location": { "path": "/" } }
+  ],
+  "notVulnerable": [
+    "index.php?page=appointments&action=view checks ownership by role",
+    "index.php?page=records (non-print) checks doctor assignment and hides clinical fields from receptionists",
+    "POST forms check the per-session _token",
+    "Patients cannot use search or admin pages"
+  ]
+}

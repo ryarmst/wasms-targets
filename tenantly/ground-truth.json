@@ -1,0 +1,58 @@
+{
+  "app": "tenantly",
+  "stack": "Ruby 3.3, Sinatra 4.1 on WEBrick; built-in OAuth 2.0 / OpenID Connect authorization server (RS256), JSON:API resource server, in-memory state",
+  "baseUrl": "http://127.0.0.1:8085",
+  "principals": [
+    { "email": "olivia@acme.test", "password": "olivia-pass", "id": "u_olivia", "tenants": { "acme": "owner" } },
+    { "email": "marco@acme.test", "password": "marco-pass", "id": "u_marco", "tenants": { "acme": "member" } },
+    { "email": "sam@both.test", "password": "sam-pass", "id": "u_sam", "tenants": { "acme": "admin", "globex": "member" } },
+    { "email": "greta@globex.test", "password": "greta-pass", "id": "u_greta", "tenants": { "globex": "owner" } },
+    { "clientId": "tenantly-web", "type": "public", "redirectUris": ["http://127.0.0.1:8085/app/callback"], "pkce": "required" },
+    { "clientId": "reportly", "clientSecret": "reportly-secret-9d2", "type": "confidential, third party (consent screen)", "redirectUris": ["https://reportly.example"] },
+    { "clientId": "ci-bot", "clientSecret": "cibot-secret-41f", "type": "client_credentials", "tenants": { "acme": "bot" }, "scopes": ["tasks:read", "tasks:write"] }
+  ],
+  "authSchemes": [
+    "SSO session cookie tn_sso (HttpOnly, SameSite=Lax) on the authorization server, set by POST /login with a csrf form field; rotated at login",
+    "OAuth 2.0 authorization code + PKCE (S256) for tenantly-web; consent screen for reportly; client_credentials for ci-bot",
+    "Bearer access token: RS256 JWT, typ at+jwt, aud tenantly-api, 10 min, scope claim; membership looked up per request from sub",
+    "Refresh token: opaque rt_…, single use, rotated; reuse revokes the whole family",
+    "Token endpoint client authentication: client_secret_basic, client_secret_post, or none (public client)"
+  ],
+  "dispositionSignals": {
+    "unauthenticated": "API: 401 + WWW-Authenticate: Bearer realm=\"tenantly-api\" (no token) or ... error=\"invalid_token\", error_description=… (bad, expired or revoked token); JSON:API errors[].code unauthorized | invalid_token. Browser: 302 to /login?return_to=. Token endpoint: 401 invalid_client (+ WWW-Authenticate: Basic when Basic auth was used)",
+    "denied": "403 with errors[].code insufficient_scope (+ WWW-Authenticate error=\"insufficient_scope\", scope=\"…\"), not_a_member, forbidden (role), or feature_not_enabled",
+    "invalid": "JSON:API: 400 (invalid_fields / invalid_sort / invalid_page / invalid_include with source.parameter), 409 type_mismatch, 415 media type, 422 with source.pointer. Login: 422 HTML. OAuth: 400 invalid_grant / invalid_request / unsupported_grant_type / unauthorized_client / invalid_scope; authorize errors are redirects carrying error=",
+    "rate-limited": "Token endpoint: 429 {error: slow_down} + Retry-After after 30 requests per minute per IP+client_id; RateLimit-Limit/Remaining/Reset headers on every token response",
+    "precondition": "PATCH tasks: 428 without If-Match, 412 with a stale ETag"
+  },
+  "quirks": [
+    "Login and consent form POSTs answer 303 See Other (Sinatra on HTTP/1.1), GET redirects 302; every Location is absolute",
+    "Discovery at /.well-known/openid-configuration; JWKS at /oauth/jwks.json; the signing key is generated at boot (restart = new kid, old tokens invalid)",
+    "Tenant is a path segment: /api/t/{tenant}/…; one token works across every tenant the user belongs to",
+    "JSON:API: Content-Type application/vnd.api+json (415 otherwise), fields[type]=, include=tasks, filter[status]=, sort=-createdAt, page[number]/page[size], links.next/prev absolute",
+    "Optimistic concurrency on tasks: ETag W/\"t_x-vN\" must be echoed in If-Match",
+    "Feature flags per tenant plan: /automations only for beta tenants (globex)",
+    "client_credentials tokens have sub client:<id> and only reach tenants configured for that client",
+    "Third-party consent page carries a per-request txn id plus the session csrf value",
+    "/app is a small first-party SPA doing PKCE in the browser (for document-protocol and crawler testing)"
+  ],
+  "vulnerabilities": [
+    { "id": "VULN-01", "code": "authentication", "cwe": "CWE-601", "title": "redirect_uri validated by prefix match: https://reportly.example.evil.test/… is accepted and receives the code", "location": { "method": "GET", "path": "/oauth/authorize", "parameter": "redirect_uri" } },
+    { "id": "VULN-02", "code": "authentication", "cwe": "CWE-757", "title": "PKCE downgrade: code_challenge_method=plain accepted though discovery advertises S256 only", "location": { "method": "GET", "path": "/oauth/authorize", "parameter": "code_challenge_method" } },
+    { "id": "VULN-03", "code": "authentication", "cwe": "CWE-863", "title": "Authorization code not bound to the client: a code issued to confidential reportly can be redeemed by public tenantly-web without a secret", "location": { "method": "POST", "path": "/oauth/token", "parameter": "client_id" } },
+    { "id": "VULN-04", "code": "authentication", "cwe": "CWE-347", "title": "Resource server accepts alg=none access tokens (forge any sub and scope)", "location": { "method": "GET", "path": "/api/t/{tenant}/*", "header": "Authorization" } },
+    { "id": "VULN-05", "code": "idor", "cwe": "CWE-639", "title": "X-Tenant header overrides the path tenant on task writes after the membership check (cross-tenant write)", "location": { "method": "POST", "path": "/api/t/{tenant}/tasks", "header": "X-Tenant" } },
+    { "id": "VULN-06", "code": "bopla", "cwe": "CWE-213", "title": "Sparse fieldset fields[projects]=budget returns the budget to members (default view hides it)", "location": { "method": "GET", "path": "/api/t/{tenant}/projects", "parameter": "fields[projects]" } },
+    { "id": "VULN-07", "code": "business-logic", "cwe": "CWE-284", "title": "X-Preview: automations enables the beta-only automations feature for any tenant", "location": { "method": "POST", "path": "/api/t/{tenant}/automations", "header": "X-Preview" } },
+    { "id": "VULN-08", "code": "open-redirect", "cwe": "CWE-601", "title": "Unknown client_id: error redirect goes to the supplied redirect_uri", "location": { "method": "GET", "path": "/oauth/authorize", "parameter": "redirect_uri" } }
+  ],
+  "notVulnerable": [
+    "SSO session id rotated at login; login and consent forms check csrf; return_to only accepts local paths",
+    "Authorization codes are single use, expire after 60 s and require the exact redirect_uri of the authorization request",
+    "Refresh tokens rotate; reuse revokes the family; scope cannot widen on refresh",
+    "Membership is checked per tenant from the database; members cannot delete tasks, create projects or list members",
+    "Owner role cannot be changed; only owners can change roles",
+    "CORS allows only https://app.tenantly.test",
+    "Sorting by budget is refused"
+  ]
+}
